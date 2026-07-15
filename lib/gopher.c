@@ -84,14 +84,16 @@ static CURLcode gopher_do(struct Curl_easy *data, bool *done)
   if(!gopherpath)
     return CURLE_OUT_OF_MEMORY;
 
-  /* Create selector. Degenerate cases: / and /1 => convert to "" */
+  /* Create selector. Degenerate cases: / and /1 => empty selector, making
+     the request a bare CRLF */
   if(strlen(gopherpath) <= 2) {
-    buf = "";
-    buf_len = 0;
+    buf = "\r\n";
+    buf_len = 2;
     curlx_free(gopherpath);
   }
   else {
     const char *newp;
+    char *newbuf;
 
     /* Otherwise, drop / and the first character (i.e., item type) ... */
     newp = gopherpath;
@@ -113,6 +115,18 @@ static CURLcode gopher_do(struct Curl_easy *data, bool *done)
       failf(data, "Bad gopher selector, CR or LF not allowed");
       return CURLE_URL_MALFORMAT;
     }
+
+    /* append the terminating CRLF so that the loop below, which handles
+       blocked and partial sends, transmits the entire request */
+    newbuf = curlx_realloc(buf_alloc, buf_len + 2);
+    if(!newbuf) {
+      curlx_free(buf_alloc);
+      return CURLE_OUT_OF_MEMORY;
+    }
+    buf_alloc = newbuf;
+    memcpy(&buf_alloc[buf_len], "\r\n", 2);
+    buf_len += 2;
+    buf = buf_alloc;
   }
 
   for(; buf_len;) {
@@ -162,15 +176,10 @@ static CURLcode gopher_do(struct Curl_easy *data, bool *done)
 
   curlx_free(buf_alloc);
 
-  if(!result)
-    result = Curl_xfer_send(data, "\r\n", 2, FALSE, &nwritten);
   if(result) {
     failf(data, "Failed sending Gopher request");
     return result;
   }
-  result = Curl_client_write(data, CLIENTWRITE_HEADER, "\r\n", 2);
-  if(result)
-    return result;
 
   Curl_xfer_setup_recv(data, FIRSTSOCKET, -1);
   return CURLE_OK;
